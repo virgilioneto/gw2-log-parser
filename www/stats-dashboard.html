@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WvW Log Stats Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #1a1a1e; color: #e4e4e7; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+    .file-row { margin-bottom: 1rem; }
+    .file-row input[type="file"] { margin-right: 0.5rem; }
+    .section { margin-top: 2rem; }
+    .section h2 { font-size: 1.2rem; color: #a1a1aa; margin-bottom: 0.75rem; border-bottom: 1px solid #3f3f46; padding-bottom: 0.25rem; }
+    .chart-wrap { max-width: 900px; height: 280px; margin-bottom: 1.5rem; }
+    .chart-wrap.tall { height: 360px; }
+    .chart-wrap.wide { max-width: 1100px; }
+    .cards { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+    .card { background: #27272a; padding: 0.75rem 1rem; border-radius: 8px; min-width: 120px; }
+    .card .label { font-size: 0.75rem; color: #71717a; }
+    .card .value { font-size: 1.25rem; font-weight: 600; }
+    .empty { color: #71717a; }
+  </style>
+</head>
+<body>
+  <h1>WvW Log Stats Dashboard</h1>
+  <p class="empty" id="hint">Select a <code>TW5_top_stats_detailed_*.json</code> file to load charts.</p>
+  <div class="file-row">
+    <input type="file" id="file" accept=".json" />
+  </div>
+  <div id="dashboard" style="display: none;">
+    <div class="section">
+      <h2>Raid summary</h2>
+      <div class="cards" id="raid-cards"></div>
+    </div>
+    <div class="section">
+      <h2>Overall squad stats – Damage & kills</h2>
+      <div class="chart-wrap"><canvas id="chart-damage"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Overall squad stats – Support</h2>
+      <div class="chart-wrap"><canvas id="chart-support"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Overall squad stats – Boons</h2>
+      <div class="chart-wrap"><canvas id="chart-boons"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Overall squad stats – Defensive & CC</h2>
+      <div class="chart-wrap"><canvas id="chart-defensive"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Overall squad stats – Auras & mobility</h2>
+      <div class="chart-wrap"><canvas id="chart-auras"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Per-fight: duration, allies, enemies</h2>
+      <div class="chart-wrap wide tall"><canvas id="chart-fights"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Per-fight: downs & kills</h2>
+      <div class="chart-wrap wide"><canvas id="chart-downs-kills"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Damage</h2>
+      <div class="chart-wrap tall"><canvas id="chart-top-dmg"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Healing</h2>
+      <div class="chart-wrap tall"><canvas id="chart-top-heal"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Condition cleanses</h2>
+      <div class="chart-wrap tall"><canvas id="chart-top-cleanses"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Boon strips</h2>
+      <div class="chart-wrap tall"><canvas id="chart-top-rips"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Deaths (most)</h2>
+      <div class="chart-wrap"><canvas id="chart-top-deaths"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Barrier</h2>
+      <div class="chart-wrap tall"><canvas id="chart-top-barrier"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Top 15 players – Distance to tag (highest)</h2>
+      <div class="chart-wrap tall"><canvas id="chart-top-dist"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Squad composition (by profession)</h2>
+      <div class="chart-wrap"><canvas id="chart-profession"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>Attendance (% of fights)</h2>
+      <div class="chart-wrap tall"><canvas id="chart-attendance"></canvas></div>
+    </div>
+    <div class="section">
+      <h2>First fight – Top 12 enemy DPS</h2>
+      <div class="chart-wrap tall"><canvas id="chart-enemy-dps"></canvas></div>
+    </div>
+  </div>
+
+  <script>
+    const STAT_LABELS = {
+      dmg: 'Damage', Pdmg: 'Power Dmg', Cdmg: 'Condi Dmg', shieldDmg: 'Shield Dmg', dmgAll: 'Damage All',
+      dmg_taken: 'Dmg Taken', deaths: 'Deaths', downed: 'Downed', kills: 'Kills', downs: 'Downs',
+      rips: 'Boon Strips', cleanses: 'Cleanses', heal: 'Healing', barrier: 'Barrier', barrierDamage: 'Barrier Dmg',
+      res: 'Res', resOutTime: 'Res Time', cleansesOutTime: 'Cleanse Time', ripsOutTime: 'Rip Time',
+      stability: 'Stability', protection: 'Protection', aegis: 'Aegis', might: 'Might', fury: 'Fury',
+      resistance: 'Resistance', resolution: 'Resolution', quickness: 'Quickness', swiftness: 'Swiftness',
+      alacrity: 'Alacrity', vigor: 'Vigor', regeneration: 'Regen',
+      dist: 'Dist to Tag', swaps: 'Swaps', dodges: 'Dodges', evades: 'Evades', invulns: 'Invulns',
+      hitsMissed: 'Hits Missed', interupted: 'Interrupted', blocks: 'Blocks',
+      fireOut: 'Fire Aura', shockingOut: 'Shock', frostOut: 'Frost', magneticOut: 'Mag', lightOut: 'Light', darkOut: 'Dark', chaosOut: 'Chaos',
+      ripsIn: 'Rips In', cleansesIn: 'Cleanses In', downContribution: 'Down Contrib',
+      againstDownedDamage: 'Vs Downed Dmg', againstDownedCount: 'Vs Downed Count',
+      receivedCrowdControl: 'CC In', receivedCrowdControlDuration: 'CC In Dur',
+      appliedCrowdControl: 'CC Out', appliedCrowdControlDuration: 'CC Out Dur',
+      stunBreak: 'Stun Break', removedStunDuration: 'Stun Removed',
+      superspeed: 'Superspeed', stealth: 'Stealth', HiS: 'HiS', iol: 'IoL'
+    };
+
+    function label(key) { return STAT_LABELS[key] || key; }
+
+    function makeBarChart(canvasId, labels, datasets, options) {
+      const ctx = document.getElementById(canvasId);
+      if (!ctx) return null;
+      return new Chart(ctx.getContext('2d'), {
+        type: 'bar',
+        data: { labels, datasets },
+        options: {
+          indexAxis: datasets[0] && datasets[0].length && labels.length > 8 ? 'y' : 'x',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: datasets.length > 1 } },
+          scales: {
+            x: { ticks: { color: '#a1a1aa', maxRotation: 45 } },
+            y: { beginAtZero: true, ticks: { color: '#a1a1aa' } }
+          },
+          ...options
+        }
+      });
+    }
+
+    function makeLineChart(canvasId, labels, datasets, options) {
+      const ctx = document.getElementById(canvasId);
+      if (!ctx) return null;
+      return new Chart(ctx.getContext('2d'), {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: true } },
+          scales: {
+            x: { ticks: { color: '#a1a1aa', maxTicksLimit: 20 } },
+            y: { beginAtZero: true, ticks: { color: '#a1a1aa' } }
+          },
+          ...options
+        }
+      });
+    }
+
+    function makeDoughnutChart(canvasId, labels, values, options) {
+      const ctx = document.getElementById(canvasId);
+      if (!ctx) return null;
+      return new Chart(ctx.getContext('2d'), {
+        type: 'doughnut',
+        data: {
+          labels,
+          datasets: [{ data: values, backgroundColor: [
+            '#22c55e','#3b82f6','#a855f7','#f59e0b','#ef4444','#06b6d4','#ec4899','#84cc16','#f97316','#6366f1','#14b8a6','#eab308'
+          ] }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'right' } },
+          ...options
+        }
+      });
+    }
+
+    const charts = {};
+
+    function destroyChart(name) {
+      if (charts[name]) { charts[name].destroy(); charts[name] = null; }
+    }
+
+    function render(data) {
+      const raid = data.overall_raid_stats || {};
+      const squad = data.overall_squad_stats || {};
+      const fights = data.fights || [];
+      const players = data.players || [];
+
+      document.getElementById('hint').style.display = 'none';
+      document.getElementById('dashboard').style.display = 'block';
+
+      const raidCards = document.getElementById('raid-cards');
+      raidCards.innerHTML = [
+        ['Fights', raid.num_used_fights],
+        ['Duration (s)', raid.used_fights_duration],
+        ['Date', raid.date],
+        ['Allies (mean)', raid.mean_allies],
+        ['Squad (mean)', raid.mean_squad],
+        ['Enemies (mean)', raid.mean_enemies],
+        ['Total downs', raid.total_downs],
+        ['Total kills', raid.total_kills]
+      ].map(([l, v]) => `<div class="card"><div class="label">${l}</div><div class="value">${v != null ? v : '–'}</div></div>`).join('');
+
+      const damageKeys = ['dmg', 'Pdmg', 'Cdmg', 'shieldDmg', 'dmgAll', 'kills', 'downs', 'dmg_taken'];
+      const supportKeys = ['heal', 'barrier', 'cleanses', 'rips', 'res', 'cleansesOutTime', 'ripsOutTime', 'downContribution'];
+      const boonKeys = ['stability', 'protection', 'aegis', 'might', 'fury', 'quickness', 'swiftness', 'alacrity', 'vigor', 'regeneration'];
+      const defKeys = ['deaths', 'downed', 'dodges', 'evades', 'blocks', 'invulns', 'hitsMissed', 'interupted', 'receivedCrowdControl', 'appliedCrowdControl', 'stunBreak'];
+
+      ['chart-damage', 'chart-support', 'chart-boons', 'chart-defensive'].forEach(id => destroyChart(id));
+      makeBarChart('chart-damage', damageKeys.map(label), [{ label: 'Total', data: damageKeys.map(k => squad[k] || 0), backgroundColor: '#3b82f6' }], { scales: { y: { type: 'logarithmic' } } });
+      makeBarChart('chart-support', supportKeys.map(label), [{ label: 'Total', data: supportKeys.map(k => squad[k] || 0), backgroundColor: '#22c55e' }], { scales: { y: { type: 'logarithmic' } } });
+      makeBarChart('chart-boons', boonKeys.map(label), [{ label: 'Total', data: boonKeys.map(k => squad[k] || 0), backgroundColor: '#a855f7' }], { scales: { y: { type: 'logarithmic' } } });
+      makeBarChart('chart-defensive', defKeys.map(label), [{ label: 'Total', data: defKeys.map(k => squad[k] || 0), backgroundColor: '#f59e0b' }]);
+
+      const auraKeys = ['fireOut', 'shockingOut', 'frostOut', 'magneticOut', 'lightOut', 'darkOut', 'chaosOut', 'dist', 'superspeed', 'stealth', 'HiS'];
+      destroyChart('chart-auras');
+      makeBarChart('chart-auras', auraKeys.map(label), [{ label: 'Total', data: auraKeys.map(k => squad[k] || 0), backgroundColor: '#06b6d4' }], { scales: { y: { type: 'logarithmic' } } });
+
+      const fightLabels = fights.map((f, i) => 'Fight ' + (i + 1));
+      ['chart-fights', 'chart-downs-kills'].forEach(id => destroyChart(id));
+      makeLineChart('chart-fights', fightLabels, [
+        { label: 'Duration (s)', data: fights.map(f => f.duration), borderColor: '#3b82f6', fill: false },
+        { label: 'Allies', data: fights.map(f => f.allies), borderColor: '#22c55e', fill: false },
+        { label: 'Enemies', data: fights.map(f => f.enemies), borderColor: '#ef4444', fill: false }
+      ]);
+      makeBarChart('chart-downs-kills', fightLabels, [
+        { label: 'Downs', data: fights.map(f => f.downs || 0), backgroundColor: '#f59e0b' },
+        { label: 'Kills', data: fights.map(f => f.kills || 0), backgroundColor: '#ef4444' }
+      ], { indexAxis: 'x' });
+
+      function topPlayers(statKey, n, lowIsGood) {
+        const withStat = players
+          .map((p, i) => ({ i, name: p.name, prof: p.profession, v: (p.total_stats || {})[statKey] }))
+          .filter(x => x.v != null && x.v !== -1 && (typeof x.v === 'number' ? true : x.v > 0));
+        withStat.sort((a, b) => lowIsGood ? a.v - b.v : b.v - a.v);
+        return withStat.slice(0, n);
+      }
+
+      const topN = 15;
+      ['chart-top-dmg', 'chart-top-heal', 'chart-top-cleanses', 'chart-top-rips', 'chart-top-deaths'].forEach(id => destroyChart(id));
+      const dmgTop = topPlayers('dmg', topN);
+      makeBarChart('chart-top-dmg', dmgTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Damage', data: dmgTop.map(x => x.v), backgroundColor: '#3b82f6' }]);
+      const healTop = topPlayers('heal', topN);
+      makeBarChart('chart-top-heal', healTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Healing', data: healTop.map(x => x.v), backgroundColor: '#22c55e' }]);
+      const cleansesTop = topPlayers('cleanses', topN);
+      makeBarChart('chart-top-cleanses', cleansesTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Cleanses', data: cleansesTop.map(x => x.v), backgroundColor: '#06b6d4' }]);
+      const ripsTop = topPlayers('rips', topN);
+      makeBarChart('chart-top-rips', ripsTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Boon strips', data: ripsTop.map(x => x.v), backgroundColor: '#a855f7' }]);
+      const deathsTop = topPlayers('deaths', topN, true);
+      makeBarChart('chart-top-deaths', deathsTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Deaths', data: deathsTop.map(x => x.v), backgroundColor: '#ef4444' }]);
+      const barrierTop = topPlayers('barrier', topN);
+      destroyChart('chart-top-barrier');
+      makeBarChart('chart-top-barrier', barrierTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Barrier', data: barrierTop.map(x => x.v), backgroundColor: '#14b8a6' }]);
+      const distTop = topPlayers('dist', topN);
+      destroyChart('chart-top-dist');
+      makeBarChart('chart-top-dist', distTop.map(x => x.name + ' (' + (x.prof || '') + ')'), [{ label: 'Distance to tag', data: distTop.map(x => Math.round(x.v)), backgroundColor: '#eab308' }], { indexAxis: 'y' });
+
+      const profCount = {};
+      players.forEach(p => {
+        const prof = p.profession || 'Unknown';
+        profCount[prof] = (profCount[prof] || 0) + 1;
+      });
+      const profEntries = Object.entries(profCount).sort((a, b) => b[1] - a[1]);
+      destroyChart('chart-profession');
+      makeDoughnutChart('chart-profession', profEntries.map(([p]) => p), profEntries.map(([, c]) => c));
+
+      const attendanceData = players
+        .filter(p => p.attendance_percentage != null)
+        .sort((a, b) => b.attendance_percentage - a.attendance_percentage)
+        .slice(0, 25);
+      destroyChart('chart-attendance');
+      makeBarChart('chart-attendance', attendanceData.map(p => p.name + ' (' + (p.profession || '') + ')'), [{ label: 'Attendance %', data: attendanceData.map(p => p.attendance_percentage), backgroundColor: '#84cc16' }], { indexAxis: 'y' });
+
+      const firstFight = fights[0];
+      if (firstFight && firstFight.enemy_Dps && typeof firstFight.enemy_Dps === 'object') {
+        const enemyDps = Object.entries(firstFight.enemy_Dps)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 12);
+        const shortName = (s) => s.replace(/\{\{[^}]+\}\}\s*/, '').slice(0, 28);
+        destroyChart('chart-enemy-dps');
+        makeBarChart('chart-enemy-dps', enemyDps.map(([n]) => shortName(n)), [{ label: 'DPS', data: enemyDps.map(([, v]) => v), backgroundColor: '#ef4444' }], { indexAxis: 'y' });
+      }
+    }
+
+    document.getElementById('file').addEventListener('change', function() {
+      const f = this.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = function() {
+        try {
+          const data = JSON.parse(r.result);
+          if (!data.overall_raid_stats && !data.overall_squad_stats) {
+            alert('JSON does not look like a TW5 top-stats file (missing overall_raid_stats / overall_squad_stats).');
+            return;
+          }
+          render(data);
+        } catch (e) {
+          alert('Failed to parse JSON: ' + e.message);
+        }
+      };
+      r.readAsText(f, 'UTF-8');
+    });
+  </script>
+</body>
+</html>

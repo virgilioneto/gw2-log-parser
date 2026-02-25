@@ -1,0 +1,14 @@
+RewriteEngine On
+RewriteBase /
+
+# Serve real files and directories directly
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# If path under _wvw exists as a file, serve it (URL stays /wvw/...)
+RewriteCond %{DOCUMENT_ROOT}/_wvw/$1 -f
+RewriteRule ^wvw/(.+)$ _wvw/$1 [L]
+
+# Send /wvw and /wvw/... to index.php (clean URL)
+RewriteRule ^wvw(/.*)?$ index.php [L]

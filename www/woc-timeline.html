@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WoC Timeline – DPS, Downed & Well of Corruption</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 1.5rem; background: #1a1a1e; color: #e4e4e7; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+    p { color: #a1a1aa; margin-bottom: 1rem; }
+    input[type="file"] { margin-bottom: 0.5rem; }
+    .file-select-row { margin-bottom: 1rem; }
+    .file-select-row label { margin-right: 0.5rem; color: #a1a1aa; }
+    .file-select-row select { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; padding: 0.35rem 0.5rem; border-radius: 6px; min-width: 280px; }
+    .chart-wrap { max-width: 1000px; height: 420px; margin-top: 1rem; }
+    .legend-inline { font-size: 0.875rem; color: #71717a; margin-top: 0.5rem; }
+    #chartContainer { display: none; }
+    .zoom-controls { margin-top: 0.5rem; display: flex; gap: 0.5rem; align-items: center; }
+    .zoom-controls button { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; padding: 0.35rem 0.75rem; border-radius: 6px; cursor: pointer; font-size: 0.875rem; }
+    .zoom-controls button:hover { background: #3f3f46; }
+    .zoom-hint { font-size: 0.75rem; color: #71717a; }
+  </style>
+</head>
+<body>
+  <h1>Timeline: DPS, Downed & Well of Corruption</h1>
+  <p>Select one or more Elite Insights <strong>detailed WvW kill</strong> JSON files from <code>logs/parsed/json/</code> (e.g. <code>*_detailed_wvw_kill.json</code>). Damage per second and downed generation are lines; each Well of Corruption cast is a vertical bar.</p>
+  <div class="file-select-row">
+    <input type="file" id="file" accept=".json" multiple />
+  </div>
+  <div class="file-select-row" id="fileSelectorRow" style="display: none;">
+    <label for="fight-select">File / fight:</label>
+    <select id="fight-select"></select>
+  </div>
+  <h2 class="chart-section-title" id="damageDoneTitle" style="display: none; margin-top: 2rem; font-size: 1.2rem; color: #a1a1aa;">Squad Damage</h2>
+  <div class="chart-wrap" id="chartContainer">
+    <canvas id="chart"></canvas>
+  </div>
+  <div class="zoom-controls" id="zoomControls" style="display: none;">
+    <button type="button" id="zoomIn">Zoom in</button>
+    <button type="button" id="zoomOut">Zoom out</button>
+    <button type="button" id="zoomReset">Reset</button>
+    <span class="zoom-hint">Scroll to zoom horizontally, drag to pan</span>
+  </div>
+  <p class="legend-inline" id="legend"></p>
+
+  <h2 class="chart-section-title" id="damageTakenTitle" style="display: none; margin-top: 2rem; font-size: 1.2rem; color: #a1a1aa;">Enemy Damage</h2>
+  <div class="chart-wrap" id="chartTakenContainer" style="display: none;">
+    <canvas id="chartTaken"></canvas>
+  </div>
+  <div class="zoom-controls" id="zoomTakenControls" style="display: none;">
+    <button type="button" id="zoomTakenIn">Zoom in</button>
+    <button type="button" id="zoomTakenOut">Zoom out</button>
+    <button type="button" id="zoomTakenReset">Reset</button>
+    <span class="zoom-hint">Scroll to zoom horizontally, drag to pan</span>
+  </div>
+
+  <script>
+    const WELL_OF_CORRUPTION_SKILL_ID = 10545;
+
+    function getSquadPlayers(json) {
+      if (json.players && Array.isArray(json.players)) return json.players;
+      const targets = json.targets || [];
+      return targets.filter(t => t.enemyPlayer === false);
+    }
+
+    function parseLog(json) {
+      const durationMs = json.durationMS || 0;
+      const durationSec = Math.ceil(durationMs / 1000) || 1;
+      const timeLabels = [];
+      for (let s = 0; s <= durationSec; s++) {
+        timeLabels.push(s + 's');
+      }
+
+      const players = getSquadPlayers(json);
+
+      // damage1S in EI is cumulative (total damage up to that second); convert to spike damage (damage dealt per second)
+      const cumulativeDamage = new Array(durationSec + 1).fill(0);
+      players.forEach(pl => {
+        const d1s = pl.damage1S;
+        if (!d1s) return;
+        const phases = Array.isArray(d1s[0]) ? d1s : [d1s];
+        phases.forEach(phase => {
+          if (!Array.isArray(phase)) return;
+          phase.forEach((dmg, sec) => {
+            if (sec <= durationSec) cumulativeDamage[sec] += dmg;
+          });
+        });
+      });
+      const dpsPerSecond = new Array(durationSec + 1).fill(0);
+      for (let sec = 0; sec <= durationSec; sec++) {
+        dpsPerSecond[sec] = sec === 0 ? cumulativeDamage[0] : Math.max(0, cumulativeDamage[sec] - cumulativeDamage[sec - 1]);
+      }
+
+      // Power and cond spike damage (dealt)
+      const cumulativePower = new Array(durationSec + 1).fill(0);
+      const cumulativeCond = new Array(durationSec + 1).fill(0);
+      players.forEach(pl => {
+        ['powerDamage1S', 'conditionDamage1S'].forEach((key, i) => {
+          const d1s = pl[key];
+          if (!d1s) return;
+          const phases = Array.isArray(d1s[0]) ? d1s : [d1s];
+          const dest = i === 0 ? cumulativePower : cumulativeCond;
+          phases.forEach(phase => {
+            if (!Array.isArray(phase)) return;
+            phase.forEach((dmg, sec) => {
+              if (sec <= durationSec) dest[sec] += dmg;
+            });
+          });
+        });
+      });
+      const powerDpsPerSecond = new Array(durationSec + 1).fill(0);
+      const condDpsPerSecond = new Array(durationSec + 1).fill(0);
+      for (let sec = 0; sec <= durationSec; sec++) {
+        powerDpsPerSecond[sec] = sec === 0 ? cumulativePower[0] : Math.max(0, cumulativePower[sec] - cumulativePower[sec - 1]);
+        condDpsPerSecond[sec] = sec === 0 ? cumulativeCond[0] : Math.max(0, cumulativeCond[sec] - cumulativeCond[sec - 1]);
+      }
+
+      // Spike damage taken: sum damageTaken1S across players (json.players has this; targets may not)
+      const playersForTaken = json.players || players;
+      const cumulativeTaken = new Array(durationSec + 1).fill(0);
+      playersForTaken.forEach(pl => {
+        const dt1s = pl.damageTaken1S;
+        if (!dt1s) return;
+        const phases = Array.isArray(dt1s[0]) ? dt1s : [dt1s];
+        phases.forEach(phase => {
+          if (!Array.isArray(phase)) return;
+          phase.forEach((dmg, sec) => {
+            if (sec <= durationSec) cumulativeTaken[sec] += dmg;
+          });
+        });
+      });
+      const spikeDamageTakenPerSecond = new Array(durationSec + 1).fill(0);
+      for (let sec = 0; sec <= durationSec; sec++) {
+        spikeDamageTakenPerSecond[sec] = sec === 0 ? cumulativeTaken[0] : Math.max(0, cumulativeTaken[sec] - cumulativeTaken[sec - 1]);
+      }
+
+      // Power and cond spike damage taken
+      const cumulativePowerTaken = new Array(durationSec + 1).fill(0);
+      const cumulativeCondTaken = new Array(durationSec + 1).fill(0);
+      playersForTaken.forEach(pl => {
+        ['powerDamageTaken1S', 'conditionDamageTaken1S'].forEach((key, i) => {
+          const d1s = pl[key];
+          if (!d1s) return;
+          const phases = Array.isArray(d1s[0]) ? d1s : [d1s];
+          const dest = i === 0 ? cumulativePowerTaken : cumulativeCondTaken;
+          phases.forEach(phase => {
+            if (!Array.isArray(phase)) return;
+            phase.forEach((dmg, sec) => {
+              if (sec <= durationSec) dest[sec] += dmg;
+            });
+          });
+        });
+      });
+      const powerTakenPerSecond = new Array(durationSec + 1).fill(0);
+      const condTakenPerSecond = new Array(durationSec + 1).fill(0);
+      for (let sec = 0; sec <= durationSec; sec++) {
+        powerTakenPerSecond[sec] = sec === 0 ? cumulativePowerTaken[0] : Math.max(0, cumulativePowerTaken[sec] - cumulativePowerTaken[sec - 1]);
+        condTakenPerSecond[sec] = sec === 0 ? cumulativeCondTaken[0] : Math.max(0, cumulativeCondTaken[sec] - cumulativeCondTaken[sec - 1]);
+      }
+
+      const downedPerSecond = new Array(durationSec + 1).fill(0);
+      const mechanics = json.mechanics || [];
+      let hasDownedMechanics = false;
+      mechanics.forEach(m => {
+        const name = (m.name || '').toLowerCase();
+        if (name.indexOf('down') === -1) return;
+        const data = m.mechanicsData || [];
+        data.forEach(entry => {
+          const time = entry.time != null ? entry.time : (entry.start != null ? entry.start : null);
+          if (time != null) {
+            const sec = Math.min(durationSec, Math.floor(time / 1000));
+            if (sec >= 0) {
+              downedPerSecond[sec]++;
+              hasDownedMechanics = true;
+            }
+          }
+        });
+      });
+      if (!hasDownedMechanics) {
+        let totalDownContribution = 0;
+        players.forEach(pl => {
+          const st = pl.statsAll;
+          if (Array.isArray(st) && st[0] != null && st[0].downContribution != null)
+            totalDownContribution += st[0].downContribution;
+        });
+        const perSec = durationSec > 0 ? totalDownContribution / durationSec : 0;
+        for (let s = 0; s <= durationSec; s++) downedPerSecond[s] = perSec;
+      }
+
+      // Players (squad) downed per second - from Downed mechanic, filter to squad members only
+      const squadNames = new Set(players.map(p => (p.name || p.account || '').trim()).filter(Boolean));
+      const playersDownedPerSecond = new Array(durationSec + 1).fill(0);
+      const downedMech = mechanics.find(m => (m.name || '') === 'Downed');
+      if (downedMech && downedMech.mechanicsData) {
+        downedMech.mechanicsData.forEach(entry => {
+          const actor = (entry.actor || '').trim();
+          if (!squadNames.has(actor)) return;
+          const time = entry.time != null ? entry.time : (entry.start != null ? entry.start : null);
+          if (time != null) {
+            const sec = Math.min(durationSec, Math.max(0, Math.floor(time / 1000)));
+            playersDownedPerSecond[sec]++;
+          }
+        });
+      }
+
+      const wocCasts = [];
+      players.forEach(pl => {
+        const playerName = pl.name || pl.account || 'Unknown';
+        const rotation = pl.rotation || [];
+        rotation.forEach(rot => {
+          if (rot && rot.id === WELL_OF_CORRUPTION_SKILL_ID && Array.isArray(rot.skills)) {
+            rot.skills.forEach(sk => {
+              if (sk.castTime != null) wocCasts.push({ ms: sk.castTime, playerName });
+            });
+          }
+        });
+      });
+      wocCasts.sort((a, b) => a.ms - b.ms);
+
+      // Group casts that fall within a 5s range (max - min <= 5s) into one enlarged bar
+      const WOC_GROUP_RANGE_MS = 5000;
+      const wocGroups = [];
+      if (wocCasts.length > 0) {
+        let currentGroup = [wocCasts[0]];
+        let groupMinMs = wocCasts[0].ms;
+        let groupMaxMs = wocCasts[0].ms;
+        for (let i = 1; i < wocCasts.length; i++) {
+          const ms = wocCasts[i].ms;
+          const newMin = Math.min(groupMinMs, ms);
+          const newMax = Math.max(groupMaxMs, ms);
+          if (newMax - newMin <= WOC_GROUP_RANGE_MS) {
+            currentGroup.push(wocCasts[i]);
+            groupMinMs = newMin;
+            groupMaxMs = newMax;
+          } else {
+            wocGroups.push({
+              startSec: Math.min(durationSec, Math.floor(groupMinMs / 1000)),
+              endSec: Math.min(durationSec, Math.floor(groupMaxMs / 1000)),
+              casts: currentGroup
+            });
+            currentGroup = [wocCasts[i]];
+            groupMinMs = ms;
+            groupMaxMs = ms;
+          }
+        }
+        wocGroups.push({
+          startSec: Math.min(durationSec, Math.floor(groupMinMs / 1000)),
+          endSec: Math.min(durationSec, Math.floor(groupMaxMs / 1000)),
+          casts: currentGroup
+        });
+      }
+
+      return { timeLabels, dpsPerSecond, powerDpsPerSecond, condDpsPerSecond, spikeDamageTakenPerSecond, powerTakenPerSecond, condTakenPerSecond, downedPerSecond, playersDownedPerSecond, wocCasts, wocGroups, durationSec, durationMs };
+    }
+
+    function buildChartData(parsed) {
+      const { timeLabels, dpsPerSecond = [], powerDpsPerSecond = [], condDpsPerSecond = [], downedPerSecond, wocGroups, durationSec } = parsed;
+      const maxDps = Math.max(1, ...dpsPerSecond, ...powerDpsPerSecond, ...condDpsPerSecond);
+
+      const wocBarHeights = new Array(durationSec + 1).fill(null);
+      wocGroups.forEach(grp => {
+        for (let sec = grp.startSec; sec <= grp.endSec; sec++) {
+          wocBarHeights[sec] = maxDps;
+        }
+      });
+
+      return {
+        labels: timeLabels,
+        datasets: [
+          {
+            label: 'Power damage (dmg/sec)',
+            data: powerDpsPerSecond,
+            borderColor: '#3b82f6',
+            backgroundColor: 'rgba(59, 130, 246, 0.15)',
+            fill: true,
+            tension: 0.2,
+            yAxisID: 'y',
+            pointRadius: 0
+          },
+          {
+            label: 'Cond damage (dmg/sec)',
+            data: condDpsPerSecond,
+            borderColor: '#f97316',
+            backgroundColor: 'rgba(249, 115, 22, 0.15)',
+            fill: true,
+            tension: 0.2,
+            yAxisID: 'y',
+            pointRadius: 0
+          },
+          {
+            label: 'Downed generation (count/sec)',
+            data: downedPerSecond,
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.1)',
+            fill: true,
+            tension: 0.2,
+            yAxisID: 'y',
+            pointRadius: 0
+          },
+          {
+            label: 'Well of Corruption (cast)',
+            data: wocBarHeights,
+            type: 'bar',
+            backgroundColor: 'rgba(168, 85, 247, 0.85)',
+            borderColor: '#c084fc',
+            borderWidth: 2,
+            yAxisID: 'y',
+            barPercentage: 0.28,
+            categoryPercentage: 1,
+            order: 0
+          }
+        ]
+      };
+    }
+
+    let chartInstance = null;
+    let chartInstanceTaken = null;
+    let loadedFiles = [];
+    let isSyncingZoom = false;
+
+    function syncChartsXRange(sourceChart, targetChart) {
+      if (!sourceChart || !targetChart || isSyncingZoom) return;
+      const xScale = sourceChart.scales?.x;
+      if (!xScale || xScale.min == null || xScale.max == null) return;
+      isSyncingZoom = true;
+      try {
+        targetChart.zoomScale('x', { min: xScale.min, max: xScale.max }, 'none');
+      } finally {
+        isSyncingZoom = false;
+      }
+    }
+
+    function renderChart(parsed) {
+      const container = document.getElementById('chartContainer');
+      const legendEl = document.getElementById('legend');
+      container.style.display = 'block';
+      legendEl.textContent = 'Fight duration: ' + (parsed.durationMs / 1000).toFixed(1) + 's — Well of Corruption casts: ' + parsed.wocCasts.length;
+
+      if (chartInstance) chartInstance.destroy();
+
+      const ctx = document.getElementById('chart').getContext('2d');
+      const chartData = buildChartData(parsed);
+
+      document.getElementById('damageDoneTitle').style.display = 'block';
+      document.getElementById('zoomControls').style.display = 'flex';
+
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: chartData,
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: true, labels: { color: '#e4e4e7' } },
+            zoom: {
+              zoom: {
+                wheel: { enabled: true },
+                pinch: { enabled: true },
+                mode: 'x',
+                limits: { x: { min: 'original', max: 'original' }, y: { min: 'original', max: 'original' } },
+                onZoomComplete: function({ chart }) { syncChartsXRange(chart, chartInstanceTaken); }
+              },
+              pan: {
+                enabled: true,
+                mode: 'xy',
+                onPanComplete: function({ chart }) { syncChartsXRange(chart, chartInstanceTaken); }
+              },
+              limits: { x: { min: 'original', max: 'original' }, y: { min: 0, max: 'original' } }
+            },
+            tooltip: {
+              callbacks: {
+                afterBody: function(tooltipItems) {
+                  const idx = tooltipItems[0]?.dataIndex;
+                  if (idx == null) return '';
+                  const grp = parsed.wocGroups.find(g => idx >= g.startSec && idx <= g.endSec);
+                  if (grp && grp.casts.length) {
+                    const names = [...new Set(grp.casts.map(c => c.playerName))].join('\n');
+                    return 'Well of Corruption (' + grp.casts.length + ' cast' + (grp.casts.length > 1 ? 's' : '') + '):\n' + names;
+                  }
+                  return '';
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#a1a1aa', maxTicksLimit: 25 },
+              grid: { color: 'rgba(255,255,255,0.06)' }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: '#a1a1aa' },
+              grid: { color: 'rgba(255,255,255,0.06)' }
+            }
+          }
+        }
+      });
+
+      // Damage taken chart (separate)
+      document.getElementById('damageTakenTitle').style.display = 'block';
+      document.getElementById('chartTakenContainer').style.display = 'block';
+      document.getElementById('zoomTakenControls').style.display = 'flex';
+      if (chartInstanceTaken) chartInstanceTaken.destroy();
+      const ctxTaken = document.getElementById('chartTaken').getContext('2d');
+      const powerTaken = parsed.powerTakenPerSecond || [];
+      const condTaken = parsed.condTakenPerSecond || [];
+      const playersDowned = parsed.playersDownedPerSecond || [];
+      chartInstanceTaken = new Chart(ctxTaken, {
+        type: 'line',
+        data: {
+          labels: parsed.timeLabels,
+          datasets: [
+            {
+              label: 'Power damage taken (dmg/sec)',
+              data: powerTaken,
+              borderColor: '#3b82f6',
+              backgroundColor: 'rgba(59, 130, 246, 0.15)',
+              fill: true,
+              tension: 0.2,
+              pointRadius: 0,
+              yAxisID: 'y'
+            },
+            {
+              label: 'Cond damage taken (dmg/sec)',
+              data: condTaken,
+              borderColor: '#f97316',
+              backgroundColor: 'rgba(249, 115, 22, 0.15)',
+              fill: true,
+              tension: 0.2,
+              pointRadius: 0,
+              yAxisID: 'y'
+            },
+            {
+              label: 'Players downed (count)',
+              data: playersDowned,
+              borderColor: '#22c55e',
+              backgroundColor: 'rgba(34, 197, 94, 0.15)',
+              fill: true,
+              tension: 0.2,
+              pointRadius: 0,
+              yAxisID: 'yDowned'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: true, labels: { color: '#e4e4e7' } },
+            zoom: {
+              zoom: {
+                wheel: { enabled: true },
+                pinch: { enabled: true },
+                mode: 'x',
+                limits: { x: { min: 'original', max: 'original' }, y: { min: 'original', max: 'original' } },
+                onZoomComplete: function({ chart }) { syncChartsXRange(chart, chartInstance); }
+              },
+              pan: {
+                enabled: true,
+                mode: 'xy',
+                onPanComplete: function({ chart }) { syncChartsXRange(chart, chartInstance); }
+              },
+              limits: { x: { min: 'original', max: 'original' }, y: { min: 0, max: 'original' } }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#a1a1aa', maxTicksLimit: 25 },
+              grid: { color: 'rgba(255,255,255,0.06)' }
+            },
+            y: {
+              type: 'linear',
+              position: 'left',
+              beginAtZero: true,
+              ticks: { color: '#a1a1aa' },
+              grid: { color: 'rgba(255,255,255,0.06)' },
+              title: { display: true, text: 'Damage', color: '#a1a1aa' }
+            },
+            yDowned: {
+              type: 'linear',
+              position: 'right',
+              beginAtZero: true,
+              min: 0,
+              ticks: { color: '#22c55e', stepSize: 1 },
+              grid: { display: false },
+              title: { display: true, text: 'Players downed', color: '#22c55e' }
+            }
+          }
+        }
+      });
+    }
+
+    function fileLabel(item) {
+      const name = item.fileName || 'Fight';
+      const start = item.json.timeStart ? item.json.timeStart.replace(/^[^ ]+ /, '').trim() : '';
+      const dur = item.parsed ? (item.parsed.durationMs / 1000).toFixed(0) + 's' : '';
+      return name + (start ? ' – ' + start : '') + (dur ? ' (' + dur + ')' : '');
+    }
+
+    function onFilesSelected(files) {
+      if (!files || files.length === 0) return;
+      const promises = Array.from(files).map(f => {
+        return new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => {
+            try {
+              const json = JSON.parse(r.result);
+              const parsed = parseLog(json);
+              resolve({ fileName: f.name, json, parsed });
+            } catch (e) {
+              reject(e);
+            }
+          };
+          r.onerror = () => reject(new Error('Read failed'));
+          r.readAsText(f, 'UTF-8');
+        });
+      });
+      Promise.all(promises).then(items => {
+        loadedFiles = items.filter(i => i.parsed.durationSec > 0);
+        if (loadedFiles.length === 0) {
+          alert('No valid fight data in selected files.');
+          return;
+        }
+        const row = document.getElementById('fileSelectorRow');
+        const select = document.getElementById('fight-select');
+        select.innerHTML = '';
+        loadedFiles.forEach((item, i) => {
+          const opt = document.createElement('option');
+          opt.value = i;
+          opt.textContent = fileLabel(item);
+          select.appendChild(opt);
+        });
+        row.style.display = loadedFiles.length > 1 ? 'block' : 'none';
+        renderChart(loadedFiles[0].parsed);
+      }).catch(err => {
+        alert('Failed to parse JSON: ' + err.message);
+      });
+    }
+
+    document.getElementById('file').addEventListener('change', function(e) {
+      const files = e.target.files;
+      if (files && files.length) onFilesSelected(files);
+    });
+
+    document.getElementById('fight-select').addEventListener('change', function() {
+      const idx = parseInt(this.value, 10);
+      if (loadedFiles[idx]) renderChart(loadedFiles[idx].parsed);
+    });
+
+    function zoomAllCharts(factor) {
+      if (chartInstance) chartInstance.zoom({ x: factor });
+      if (chartInstanceTaken) chartInstanceTaken.zoom({ x: factor });
+    }
+    function resetAllChartsZoom() {
+      if (chartInstance) chartInstance.resetZoom();
+      if (chartInstanceTaken) chartInstanceTaken.resetZoom();
+    }
+
+    document.getElementById('zoomIn').addEventListener('click', function() { zoomAllCharts(1.5); });
+    document.getElementById('zoomOut').addEventListener('click', function() { zoomAllCharts(0.67); });
+    document.getElementById('zoomReset').addEventListener('click', resetAllChartsZoom);
+
+    document.getElementById('zoomTakenIn').addEventListener('click', function() { zoomAllCharts(1.5); });
+    document.getElementById('zoomTakenOut').addEventListener('click', function() { zoomAllCharts(0.67); });
+    document.getElementById('zoomTakenReset').addEventListener('click', resetAllChartsZoom);
+  </script>
+</body>
+</html>

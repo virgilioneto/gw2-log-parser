@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DPS & Downed vs Well of Corruption</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 1.5rem; background: #1a1a1e; color: #e4e4e7; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
+    p { color: #a1a1aa; margin-bottom: 1rem; }
+    input[type="file"] { margin-bottom: 1rem; }
+    .chart-wrap { max-width: 1000px; height: 420px; margin-top: 1rem; }
+    .legend-inline { font-size: 0.875rem; color: #71717a; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>Timeline: DPS, Downed & Well of Corruption</h1>
+  <p>Load an Elite Insights <strong>detailed WvW kill</strong> JSON (e.g. <code>*_detailed_wvw_kill.json</code>). Damage per second and downed generation are lines; each Well of Corruption cast is a vertical bar.</p>
+  <input type="file" id="file" accept=".json" />
+
+  <div class="chart-wrap" style="display: none;" id="chartContainer">
+    <canvas id="chart"></canvas>
+  </div>
+  <p class="legend-inline" id="legend"></p>
+
+  <script>
+    const WELL_OF_CORRUPTION_SKILL_ID = 10545;
+
+    function parseLog(json) {
+      const durationMs = json.durationMS || 0;
+      const durationSec = Math.ceil(durationMs / 1000) || 1;
+      const timeLabels = [];
+      for (let s = 0; s <= durationSec; s++) {
+        timeLabels.push(s + 's');
+      }
+
+      // Squad DPS per second: sum all players' damage1S (each player has array per target, we sum all)
+      const dpsPerSecond = new Array(durationSec + 1).fill(0);
+      const players = json.players || [];
+      players.forEach(pl => {
+        const d1s = pl.damage1S;
+        if (!d1s) return;
+        d1s.forEach(targetSeries => {
+          if (!Array.isArray(targetSeries)) return;
+          targetSeries.forEach((dmg, sec) => {
+            if (sec <= durationSec) dpsPerSecond[sec] += dmg;
+          });
+        });
+      });
+
+      // Downed generation: try mechanics with "Down" and time, else use total from statsAll (per-second we don't have)
+      const downedPerSecond = new Array(durationSec + 1).fill(0);
+      const mechanics = json.mechanics || [];
+      let hasDownedMechanics = false;
+      mechanics.forEach(m => {
+        const name = (m.name || '').toLowerCase();
+        if (name.indexOf('down') === -1) return;
+        const data = m.mechanicsData || [];
+        data.forEach(entry => {
+          const time = entry.time != null ? entry.time : (entry.start != null ? entry.start : null);
+          if (time != null) {
+            const sec = Math.min(durationSec, Math.floor(time / 1000));
+            if (sec >= 0) {
+              downedPerSecond[sec]++;
+              hasDownedMechanics = true;
+            }
+          }
+        });
+      });
+      if (!hasDownedMechanics) {
+        // Fallback: total down contribution from statsAll (per phase), show as flat rate
+        let totalDownContribution = 0;
+        players.forEach(pl => {
+          const st = pl.statsAll;
+          if (Array.isArray(st) && st[0] != null && st[0].downContribution != null)
+            totalDownContribution += st[0].downContribution;
+        });
+        const perSec = durationSec > 0 ? totalDownContribution / durationSec : 0;
+        for (let s = 0; s <= durationSec; s++) downedPerSecond[s] = perSec;
+      }
+
+      // Well of Corruption cast times (ms) from all players' rotation
+      const wocCastTimesMs = [];
+      players.forEach(pl => {
+        const rotation = pl.rotation || [];
+        rotation.forEach(rot => {
+          if (rot && rot.id === WELL_OF_CORRUPTION_SKILL_ID && Array.isArray(rot.skills)) {
+            rot.skills.forEach(sk => {
+              if (sk.castTime != null) wocCastTimesMs.push(sk.castTime);
+            });
+          }
+        });
+      });
+      wocCastTimesMs.sort((a, b) => a - b);
+
+      return { timeLabels, dpsPerSecond, downedPerSecond, wocCastTimesMs, durationSec, durationMs };
+    }
+
+    function buildChartData(parsed) {
+      const { timeLabels, dpsPerSecond, downedPerSecond, wocCastTimesMs, durationSec } = parsed;
+      const maxDps = Math.max(1, ...dpsPerSecond);
+      const maxDowned = Math.max(0.01, ...downedPerSecond);
+
+      // Vertical bars for WoC: at each cast second, bar height = maxDps so they span the top
+      const wocBarHeights = new Array(durationSec + 1).fill(null);
+      wocCastTimesMs.forEach(ms => {
+        const sec = Math.min(durationSec, Math.floor(ms / 1000));
+        wocBarHeights[sec] = maxDps;
+      });
+
+      return {
+        labels: timeLabels,
+        datasets: [
+          {
+            label: 'Damage per second',
+            data: dpsPerSecond,
+            borderColor: '#22c55e',
+            backgroundColor: 'rgba(34, 197, 94, 0.1)',
+            fill: true,
+            tension: 0.2,
+            yAxisID: 'y',
+            pointRadius: 0
+          },
+          {
+            label: 'Downed generation (count/sec)',
+            data: downedPerSecond,
+            borderColor: '#f59e0b',
+            backgroundColor: 'rgba(245, 158, 11, 0.1)',
+            fill: true,
+            tension: 0.2,
+            yAxisID: 'y',
+            pointRadius: 0
+          },
+          {
+            label: 'Well of Corruption (cast)',
+            data: wocBarHeights,
+            type: 'bar',
+            backgroundColor: 'rgba(168, 85, 247, 0.6)',
+            borderColor: 'rgba(168, 85, 247, 0.9)',
+            borderWidth: 1,
+            yAxisID: 'y',
+            barPercentage: 0.08,
+            categoryPercentage: 1,
+            order: 0
+          }
+        ]
+      };
+    }
+
+    let chartInstance = null;
+
+    function renderChart(parsed) {
+      const container = document.getElementById('chartContainer');
+      const legendEl = document.getElementById('legend');
+      container.style.display = 'block';
+      legendEl.textContent = 'Fight duration: ' + (parsed.durationMs / 1000).toFixed(1) + 's — Well of Corruption casts: ' + parsed.wocCastTimesMs.length;
+
+      if (chartInstance) chartInstance.destroy();
+
+      const ctx = document.getElementById('chart').getContext('2d');
+      const chartData = buildChartData(parsed);
+
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: chartData,
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: true, labels: { color: '#e4e4e7' } },
+            tooltip: {
+              callbacks: {
+                afterBody: function(tooltipItems) {
+                  const idx = tooltipItems[0]?.dataIndex;
+                  if (idx == null) return '';
+                  const casts = parsed.wocCastTimesMs.filter(ms => Math.floor(ms / 1000) === idx);
+                  if (casts.length) return 'WoC casts this second: ' + casts.length;
+                  return '';
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#a1a1aa', maxTicksLimit: 25 },
+              grid: { color: 'rgba(255,255,255,0.06)' }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: { color: '#a1a1aa' },
+              grid: { color: 'rgba(255,255,255,0.06)' }
+            }
+          }
+        }
+      });
+    }
+
+    document.getElementById('file').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(ev) {
+        try {
+          const json = JSON.parse(ev.target.result);
+          const parsed = parseLog(json);
+          if (!parsed.durationSec) {
+            alert('No duration in log.');
+            return;
+          }
+          renderChart(parsed);
+        } catch (err) {
+          alert('Invalid JSON: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    });
+  </script>
+</body>
+</html>
