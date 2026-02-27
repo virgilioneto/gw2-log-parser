@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # List .zevtc files in the CBT logs directory whose filename timestamp falls
 # between two given dates (inclusive). Usage:
-#   ./list_cbtlogs.sh "YYYYMMDD-HHmm" "YYYYMMDD-HHmm"
+#   ./run.sh "YYYYMMDD-HHmm" "YYYYMMDD-HHmm" <TAG>
+#   ./run.sh -external "YYYYMMDD-HHmm" "YYYYMMDD-HHmm" <TAG>
 
 set -e
 
 CBT_DIR="/mnt/c/Users/virgi/OneDrive/Documentos/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/WvW (1)/Aksunamu Guardian"
-#CBT_DIR="/mnt/c/Users/virgi/OneDrive/Documentos/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/WvW (1)/external"
+EXTERNAL_DIR="/mnt/c/Users/virgi/OneDrive/Documentos/Guild Wars 2/addons/arcdps/arcdps.cbtlogs/WvW (1)/external"
+
+if [[ $# -ge 1 && "$1" == "-external" ]]; then
+  shift
+  CBT_DIR="$EXTERNAL_DIR"
+fi
 
 if [[ $# -ne 3 ]]; then
-  echo "Usage: $0 \"YYYYMMDD-HHmm\" \"YYYYMMDD-HHmm\" <TAG>" >&2
+  echo "Usage: $0 [-external] \"YYYYMMDD-HHmm\" \"YYYYMMDD-HHmm\" <TAG>" >&2
   exit 1
 fi
 
@@ -43,6 +49,7 @@ for f in "$CBT_DIR"/*.zevtc; do
     mid=$(printf '%s\n' "$start_bound" "$base" "$end_bound" | sort | sed -n '2p')
     if [[ "$mid" == "$base" ]]; then
       matches+=( "$f" )
+      echo "$f"
     fi
   fi
 done
