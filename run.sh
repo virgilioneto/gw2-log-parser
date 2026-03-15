@@ -14,6 +14,8 @@ if [[ $# -ge 1 && "$1" == "-external" ]]; then
   CBT_DIR="$EXTERNAL_DIR"
 fi
 
+MIN_SIZE_BYTES=1048576   # 1MB
+
 if [[ $# -ne 3 ]]; then
   echo "Usage: $0 [-external] \"YYYYMMDD-HHmm\" \"YYYYMMDD-HHmm\" <TAG>" >&2
   exit 1
@@ -48,6 +50,8 @@ for f in "$CBT_DIR"/*.zevtc; do
   if [[ $base =~ ^[0-9]{8}-[0-9]{6}$ ]]; then
     mid=$(printf '%s\n' "$start_bound" "$base" "$end_bound" | sort | sed -n '2p')
     if [[ "$mid" == "$base" ]]; then
+      size=$(stat -c %s "$f" 2>/dev/null) || continue
+      [[ $size -gt $MIN_SIZE_BYTES ]] || continue
       matches+=( "$f" )
       echo "$f"
     fi
@@ -72,7 +76,14 @@ docker run --rm -v ./logs/parsed/json:/json arcdps-top-stats-parser /json
 mv logs/parsed/json/*.tid logs/parsed/tid/
 #mv logs/parsed/*.html logs/static/$target_guild/$target_date
 
-read -p "Press enter to continue..."
+docker run --rm \
+  -e DETAIL_HTML=/data/0-detail.html \
+  -e TID_DIR=/data/logs/parsed/tid \
+  -e DOWNLOAD_DIR=/output \
+  -e OUTPUT_HTML=/output/0-detail.html \
+  -v "$(pwd):/data" \
+  -v "$(pwd)/logs/static/$target_guild/$target_date:/output" \
+  tid-converter
 
 scp -i ~/.ssh/id_rsa -r www gw2-log-tools@ssh-gw2-log-tools.alwaysdata.net:~/
 ssh -i ~/.ssh/id_rsa gw2-log-tools@ssh-gw2-log-tools.alwaysdata.net "mkdir -p ~/www/_wvw/$target_guild/$target_date"

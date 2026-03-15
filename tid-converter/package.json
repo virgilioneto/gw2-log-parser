@@ -1,0 +1,18 @@
+{
+  "name": "tid-converter",
+  "version": "1.0.0",
+  "description": "Import .tid files into TiddlyWiki 0-detail.html and save result",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "convert": "node index.js"
+  },
+  "keywords": ["tiddlywiki", "puppeteer", "import"],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "puppeteer": "^24.0.0"
+  }
+}

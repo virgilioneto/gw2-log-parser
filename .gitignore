@@ -1,2 +1,5 @@
 logs/
 modules/
+node_modules/
+tid-converter/out/
+tid-converter/result.html

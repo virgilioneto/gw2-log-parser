@@ -1,6 +1,6 @@
 #!/bin/bash
 ELITE_INSIGHTS_PARSER_REPO="https://github.com/baaron4/GW2-Elite-Insights-Parser.git"
-ELITE_INSIGHTS_PARSER_TAG="v3.18.1.0"
+ELITE_INSIGHTS_PARSER_TAG="v3.19.0.1"
 ARCDPS_TOP_STATS_PARSER_REPO="https://github.com/Drevarr/arcdps_top_stats_parser.git"
 ARCDPS_TOP_STATS_PARSER_TAG="v3.6.6.0-TW"
 
@@ -38,4 +38,4 @@ check_and_update_repo "$ELITE_INSIGHTS_PARSER_REPO" "GW2-Elite-Insights-Parser" 
 # Checando ARCDPS_TOP_STATS_PARSER_REPO
 check_and_update_repo "$ARCDPS_TOP_STATS_PARSER_REPO" "arcdps_top_stats_parser" "$ARCDPS_TOP_STATS_PARSER_TAG"
 
-cp -r modules/arcdps_top_stats_parser/example_output/TW5_Top_Stat_Parse.html .0-detail.html
+cp -r modules/arcdps_top_stats_parser/example_output/TW5_Top_Stat_Parse.html ./0-detail.html
