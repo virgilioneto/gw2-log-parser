@@ -5,7 +5,7 @@ name: Build and push images to GHCR
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - 'update-modules.sh'
       - 'build-modules.sh'
