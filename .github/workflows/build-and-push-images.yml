@@ -6,10 +6,6 @@ name: Build and push images to GHCR
 on:
   push:
     branches: [main]
-    paths:
-      - 'update-modules.sh'
-      - 'build-modules.sh'
-      - 'tid-converter/**'
 
 jobs:
   build-and-push:
