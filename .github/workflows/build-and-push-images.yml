@@ -1,0 +1,68 @@
+# Build Docker images and push to GitHub Container Registry (GHCR).
+# Runs when update-modules.sh, build-modules.sh, or any file under tid-converter/ changes.
+
+name: Build and push images to GHCR
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'update-modules.sh'
+      - 'build-modules.sh'
+      - 'tid-converter/**'
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Sempre executa update-modules.sh antes do build: a pasta modules/ não
+      # está no repositório (.gitignore), então o CI precisa obtê-la para os
+      # Dockerfiles em build/ que dependem dos módulos.
+      - name: Run update-modules.sh
+        run: |
+          chmod +x update-modules.sh
+          ./update-modules.sh
+
+      - name: Run build-modules.sh
+        run: |
+          chmod +x build-modules.sh
+          ./build-modules.sh
+
+      - name: Set registry and image names
+        id: meta
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          echo "registry=ghcr.io" >> $GITHUB_OUTPUT
+          echo "owner=${OWNER,,}" >> $GITHUB_OUTPUT
+          echo "gw2_ei=ghcr.io/${OWNER,,}/gw2-ei-parser:latest" >> $GITHUB_OUTPUT
+          echo "arcdps=ghcr.io/${OWNER,,}/arcdps-top-stats-parser:latest" >> $GITHUB_OUTPUT
+          echo "tid_converter=ghcr.io/${OWNER,,}/tid-converter:latest" >> $GITHUB_OUTPUT
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.meta.outputs.registry }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag and push gw2-ei-parser
+        run: |
+          docker tag gw2-ei-parser ${{ steps.meta.outputs.gw2_ei }}
+          docker push ${{ steps.meta.outputs.gw2_ei }}
+
+      - name: Tag and push arcdps-top-stats-parser
+        run: |
+          docker tag arcdps-top-stats-parser ${{ steps.meta.outputs.arcdps }}
+          docker push ${{ steps.meta.outputs.arcdps }}
+
+      - name: Tag and push tid-converter
+        run: |
+          docker tag tid-converter ${{ steps.meta.outputs.tid_converter }}
+          docker push ${{ steps.meta.outputs.tid_converter }}
